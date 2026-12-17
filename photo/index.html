@@ -55,29 +55,47 @@ function arrange(){
    const compact=matchMedia('(max-width:700px)')
    let lastY=Math.max(0,scrollY), upward=false
    const active=new Map()
-   function catchUp(){
+   let pending=0
+   function schedule(){
+     if(active.size&&!pending)pending=requestAnimationFrame(step)
+   }
+   function step(now){
+     pending=0
+     let settling=false
+     const height=Math.max(1,innerHeight)
      for(const [link,state] of active){
        const {animation,origin,direction}=state
        if(animation.playState==='finished'||animation.playState==='idle'){
          active.delete(link)
          continue
        }
-       // Keep normal timing for the first half screen after the reveal point.
-       const travel=direction*(lastY-origin)/Math.max(1,innerHeight)
-       const t=Math.max(0,Math.min(1,(travel-.5)/.5))
-       const rate=1+1.5*t*t*(3-2*t)
-       if(rate>state.rate){
-         state.rate=rate
-         animation.updatePlaybackRate(rate)
-       }
+       // Distance sets a target, never the instantaneous playback rate.
+       const travel=direction*(lastY-origin)/height
+       const t=Math.max(0,Math.min(1,(travel-.5)*2))
+       state.target=Math.max(state.target,1+1.5*t*t*(3-2*t))
+       if(state.rate===state.target){state.time=0;continue}
+       // Critically damped response. Carry the rate and its slope through retargets.
+       const dt=state.time?Math.min(.032,Math.max(0,(now-state.time)/1000)):0
+       state.time=now
+       const omega=16, decay=Math.exp(-omega*dt)
+       const delta=state.rate-state.target
+       const c=state.slope+omega*delta
+       state.slope=(state.slope-omega*c*dt)*decay
+       state.rate=Math.min(state.target,state.target+(delta+c*dt)*decay)
+       if(state.target-state.rate<.002){
+         state.rate=state.target
+         state.slope=state.time=0
+       }else settling=true
+       if(dt>0)animation.updatePlaybackRate(state.rate)
      }
+     if(settling)schedule()
    }
    window.addEventListener('scroll',()=>{
      const y=Math.max(0,Math.min(scrollY,document.documentElement.scrollHeight-innerHeight))
      if(y===lastY)return
      upward=y<lastY
      lastY=y
-     catchUp()
+     schedule()
    },{passive:true})
    const observer=new IntersectionObserver(entries=>{
      for(const entry of entries){
@@ -100,10 +118,14 @@ function arrange(){
        if(animation?.updatePlaybackRate){
          const rect=entry.target.getBoundingClientRect()
          const origin=scrollY+(upward?rect.bottom-rect.height*.25:rect.top+rect.height*.25-innerHeight)
-         active.set(entry.target,{animation,origin,direction:upward?-1:1,rate:1})
+         const state={animation,origin,direction:upward?-1:1,rate:1,target:1,slope:0,time:0}
+         active.set(entry.target,state)
+         animation.addEventListener('finish',()=>{
+           if(active.get(entry.target)===state)active.delete(entry.target)
+         },{once:true})
        }
      }
-     catchUp()
+     schedule()
    },{threshold:[0,0.25]})
    links.forEach(link=>{
      link.classList.add('observed')
