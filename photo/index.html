@@ -45,61 +45,43 @@ function arrange(){
  if('IntersectionObserver' in window){
    const compact=matchMedia('(max-width:700px)')
    let lastY=Math.max(0,scrollY), upward=false
-   const active=new Map()
-   function catchUp(){
-     for(const [link,state] of active){
-       const {animation,origin,direction}=state
-       if(animation.playState==='finished'||animation.playState==='idle'){
-         active.delete(link)
-         continue
-       }
-       // Keep normal timing for the first half screen after the reveal point.
-       const travel=direction*(lastY-origin)/Math.max(1,innerHeight)
-       const t=Math.max(0,Math.min(1,(travel-.5)/.5))
-       const rate=1+1.5*t*t*(3-2*t)
-       if(rate>state.rate){
-         state.rate=rate
-         animation.updatePlaybackRate(rate)
-       }
+   let observer
+   function watchRows(){
+     observer?.disconnect()
+     const layout=compact.matches?'phone':'wide'
+     const rows=new Map()
+     for(const link of links){
+       const row=Number(link.dataset[layout+'Row'])
+       if(!rows.has(row))rows.set(row,[])
+       rows.get(row).push(link)
+       link.classList.add('observed')
      }
+     // One trigger per row. All delays start on the same frame.
+     observer=new IntersectionObserver(entries=>{
+       const y=Math.max(0,scrollY)
+       if(y!==lastY)upward=y<lastY
+       lastY=y
+       for(const entry of entries){
+         const row=Number(entry.target.dataset[layout+'Row'])
+         const group=rows.get(row)
+         if(!entry.isIntersecting){
+           for(const link of group)link.classList.remove('arrive')
+           continue
+         }
+         if(entry.target.classList.contains('arrive'))continue
+         const fromRight=(row%2===0)!==upward
+         for(const link of group){
+           const order=Number(link.dataset[layout+(fromRight?'Right':'Left')])
+           link.style.setProperty('--enter',fromRight?'21%':'-21%')
+           link.style.setProperty('--delay',[80,200,480][order]+'ms')
+           if(entry.intersectionRatio>=.25)link.classList.add('arrive')
+         }
+       }
+     },{threshold:[0,.25]})
+     for(const group of rows.values())observer.observe(group[0])
    }
-   window.addEventListener('scroll',()=>{
-     const y=Math.max(0,Math.min(scrollY,document.documentElement.scrollHeight-innerHeight))
-     if(y===lastY)return
-     upward=y<lastY
-     lastY=y
-     catchUp()
-   },{passive:true})
-   const observer=new IntersectionObserver(entries=>{
-     for(const entry of entries){
-       if(!entry.isIntersecting){
-         active.delete(entry.target)
-         entry.target.classList.remove('arrive')
-         continue
-       }
-       if(entry.target.classList.contains('arrive'))continue
-       // Keep the entry direction fixed until this photograph leaves the viewport.
-       const layout=compact.matches?'phone':'wide'
-       const row=Number(entry.target.dataset[layout+'Row'])
-       const fromRight=(row%2===0)!==upward
-       entry.target.style.setProperty('--enter',fromRight?'21%':'-21%')
-       if(entry.intersectionRatio<0.25)continue
-       const order=Number(entry.target.dataset[layout+(fromRight?'Right':'Left')])
-       entry.target.style.setProperty('--delay',[80,200,480][order]+'ms')
-       entry.target.classList.add('arrive')
-       const animation=entry.target.firstElementChild.getAnimations?.().find(a=>a.animationName==='enter-photo')
-       if(animation?.updatePlaybackRate){
-         const rect=entry.target.getBoundingClientRect()
-         const origin=scrollY+(upward?rect.bottom-rect.height*.25:rect.top+rect.height*.25-innerHeight)
-         active.set(entry.target,{animation,origin,direction:upward?-1:1,rate:1})
-       }
-     }
-     catchUp()
-   },{threshold:[0,0.25]})
-   links.forEach(link=>{
-     link.classList.add('observed')
-     observer.observe(link)
-   })
+   watchRows()
+   compact.addEventListener('change',watchRows)
  }
 }
 arrange()
